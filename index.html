@@ -1,0 +1,444 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Esfera Espacial</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    
+    <script src="https://cdn.jsdelivr.net/gh/mrdoob/three.js@r128/examples/js/postprocessing/EffectComposer.js"></script>
+    <script src="https://cdn.jsdelivr.net/gh/mrdoob/three.js@r128/examples/js/postprocessing/RenderPass.js"></script>
+    <script src="https://cdn.jsdelivr.net/gh/mrdoob/three.js@r128/examples/js/postprocessing/ShaderPass.js"></script>
+    <script src="https://cdn.jsdelivr.net/gh/mrdoob/three.js@r128/examples/js/shaders/CopyShader.js"></script>
+    <script src="https://cdn.jsdelivr.net/gh/mrdoob/three.js@r128/examples/js/shaders/LuminosityHighPassShader.js"></script>
+    <script src="https://cdn.jsdelivr.net/gh/mrdoob/three.js@r128/examples/js/postprocessing/UnrealBloomPass.js"></script>
+
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700&family=Rajdhani:wght@300;500;700&display=swap');
+
+        :root {
+            --primary: #00f2ff;
+            --danger: #ff003c;
+            --success: #00ff88;
+        }
+
+        body {
+            background: radial-gradient(circle at 50% 50%, #00141e, #000); 
+            color: var(--primary);
+            font-family: 'Rajdhani', sans-serif;
+            overflow: hidden; height: 100vh; margin: 0; cursor: none;
+        }
+
+        /* Cámara Nítida Esquina Superior Derecha */
+        #debug-video {
+            position: absolute; top: 20px; right: 20px; width: 260px; height: 195px;
+            border-radius: 8px; transform: scaleX(-1); border: 2px solid var(--primary);
+            box-shadow: 0 0 15px rgba(0, 242, 255, 0.3); z-index: 50; opacity: 1; display: block;
+            object-fit: cover;
+        }
+
+        /* Contenedor del Escudo (Debajo de la cámara) */
+        #shield-container {
+            position: absolute; top: 230px; right: 20px; width: 260px; z-index: 50;
+            text-align: right; pointer-events: none;
+        }
+
+        #game-canvas { position: fixed; top: 0; left: 0; width: 100%; height: 100%; z-index: 10; pointer-events: none; }
+
+        .scanlines {
+            background: linear-gradient(to bottom, transparent 50%, rgba(0, 242, 255, 0.04) 50%);
+            background-size: 100% 4px; pointer-events: none;
+        }
+
+        .hud-border {
+            box-shadow: inset 0 0 150px rgba(0, 0, 0, 0.8), inset 0 0 30px rgba(0, 242, 255, 0.2);
+            border: 2px solid rgba(0, 242, 255, 0.1);
+        }
+
+        .orbitron { font-family: 'Orbitron', sans-serif; }
+        .text-glow { text-shadow: 0 0 10px var(--primary); }
+        .text-danger-glow { color: var(--danger); text-shadow: 0 0 15px var(--danger); }
+        
+        @keyframes glitch {
+            0% { transform: translate(0) }
+            20% { transform: translate(-2px, 2px) }
+            40% { transform: translate(-2px, -2px) }
+            60% { transform: translate(2px, 2px) }
+            100% { transform: translate(0) }
+        }
+        .glitch-active { animation: glitch 0.2s infinite; border-color: var(--danger) !important; color: var(--danger) !important; }
+
+        #system-logs { max-height: 150px; overflow-y: hidden; display: flex; flex-direction: column-reverse; }
+
+        /* Pantalla de Muerte */
+        #critical-failure {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(20, 0, 0, 0.85); backdrop-filter: blur(5px);
+            display: none; flex-direction: column; justify-content: center; align-items: center;
+            z-index: 200; font-family: 'Orbitron', sans-serif; text-align: center;
+        }
+        .reboot-btn {
+            margin-top: 30px; padding: 15px 40px; font-size: 20px; cursor: pointer;
+            background: rgba(0, 0, 0, 0.5); border: 2px solid var(--primary); color: var(--primary);
+            text-transform: uppercase; letter-spacing: 3px; transition: 0.3s;
+        }
+        .reboot-btn:hover, .reboot-btn.active-hover { background: var(--primary); color: #000; box-shadow: 0 0 30px var(--primary); }
+
+        /* CURSOR HOLOGRÁFICO PARA INTERACCIÓN */
+        #hand-cursor {
+            position: fixed; width: 34px; height: 34px; border: 2px solid var(--primary);
+            border-radius: 50%; pointer-events: none; z-index: 9999; display: none;
+            align-items: center; justify-content: center; transform: translate(-50%, -50%);
+            background: rgba(0, 242, 255, 0.1); backdrop-filter: blur(2px); transition: transform 0.1s ease, border-color 0.2s;
+        }
+        #hand-cursor.pinching { 
+            transform: translate(-50%, -50%) scale(0.6); 
+            border-color: var(--danger); background: rgba(255, 0, 60, 0.3); 
+        }
+        #hand-cursor::after { content: ''; width: 6px; height: 6px; background: var(--primary); border-radius: 50%; transition: background 0.2s; }
+        #hand-cursor.pinching::after { background: var(--danger); }
+
+    </style>
+</head>
+<body>
+
+    <video id="debug-video" autoplay playsinline></video>
+    
+    <div id="shield-container">
+        <div class="flex flex-col items-end gap-1">
+            <span id="shield-text" class="text-sm font-bold tracking-widest text-glow">CARGANDO ESCUDO...</span>
+            <div class="w-full h-3 border border-cyan-500/50 p-0.5 bg-black/80 shadow-[0_0_10px_rgba(0,242,255,0.2)]">
+                <div id="power-bar" class="h-full bg-cyan-400 transition-all duration-300" style="width: 0%; box-shadow: 0 0 10px cyan;"></div>
+            </div>
+            <div id="status-ai" class="text-xs mt-2 animate-pulse font-bold tracking-widest text-success">PILOTO NO DETECTADO</div>
+        </div>
+    </div>
+
+    <div class="fixed inset-0 scanlines z-20"></div>
+
+    <main class="relative z-30 w-screen h-screen flex flex-col p-8 hud-border pointer-events-none">
+        <header class="flex justify-between items-start">
+            <div class="flex flex-col">
+                <h1 class="text-3xl font-bold tracking-tighter opacity-90 orbitron text-glow">DEV_LOG_IX</h1>
+                <div class="text-sm opacity-80 font-bold mt-1">PUNTOS: <span id="score-display">0</span></div>
+                <div id="lives-display" class="text-lg mt-2 text-success font-bold tracking-widest">INTEGRIDAD: [ ■ ■ ■ ]</div>
+            </div>
+        </header>
+
+        <div class="flex-1 flex justify-between items-end pb-10">
+            <div class="w-64"></div>
+            <aside class="w-80 h-48 bg-black/40 border-r-2 border-cyan-500/50 p-4 backdrop-blur-md rounded-l-lg pointer-events-auto">
+                <div class="text-xs font-bold border-b border-cyan-500/30 pb-2 mb-2 uppercase tracking-widest text-glow">System Diagnostics</div>
+                <div id="system-logs" class="text-[11px] font-mono text-cyan-300 opacity-80 gap-1 tracking-wider"></div>
+            </aside>
+        </div>
+    </main>
+
+    <div id="hand-cursor"></div>
+
+    <div id="critical-failure">
+        <h1 class="text-6xl text-danger-glow mb-4">FALLO CRÍTICO DE SISTEMA</h1>
+        <p class="text-2xl text-white font-bold tracking-widest mb-8">PUNTOS: <span id="final-score">0</span></p>
+        
+        <p class="text-sm text-cyan-400 opacity-70 mb-2 font-mono tracking-widest animate-pulse">APUNTA Y CONFIRMA</p>
+        <button id="restart-btn" class="reboot-btn pointer-events-auto" onclick="restartGame()">REINICIAR DEV_LOG_IX</button>
+    </div>
+
+<script>
+// --- LOGS DEL SISTEMA ---
+const hud = {
+    addLog(msg, type = 'info') {
+        const logsContainer = document.getElementById('system-logs');
+        const div = document.createElement('div');
+        const time = new Date().toLocaleTimeString('en-US', { hour12: false, hour: "numeric", minute: "numeric", second: "numeric" });
+        div.innerText = `[${time}] > ${msg}`;
+        if (type === 'danger') div.style.color = '#ff003c';
+        if (type === 'success') div.style.color = '#00ff88';
+        logsContainer.prepend(div);
+        if (logsContainer.children.length > 6) logsContainer.lastChild.remove();
+    }
+};
+
+// --- THREE.JS Y CONFIGURACIÓN ---
+let scene, camera, renderer, composer, bloom, sphere, shieldMesh, trailObject;
+const asteroids = [];
+const videoElement = document.getElementById('debug-video');
+
+const CONFIG = {
+    livesMax: 3, pointsPerAsteroid: 10, pointsForShield: 100,
+    shieldDuration: 5000, invulnerabilityTime: 2000, asteroidSpawnRate: 800,
+    playerRadius: 1.2, asteroidRadius: 0.8
+};
+
+let gameState = {
+    score: 0, lives: CONFIG.livesMax, hasShield: false,
+    isInvulnerable: false, isGameOver: false, shieldsEarned: 0,
+    shieldTimeoutId: null, spawnIntervalId: null
+};
+
+function initGame() {
+    scene = new THREE.Scene();
+    camera = new THREE.PerspectiveCamera(70, window.innerWidth/window.innerHeight, 0.1, 100);
+    camera.position.z = 5;
+
+    renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.domElement.id = 'game-canvas';
+    document.body.appendChild(renderer.domElement);
+
+    composer = new THREE.EffectComposer(renderer);
+    composer.addPass(new THREE.RenderPass(scene, camera));
+    bloom = new THREE.UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 1.5, 0.4, 0.85);
+    composer.addPass(bloom);
+
+    scene.add(new THREE.AmbientLight(0xffffff, 0.3));
+    const light = new THREE.PointLight(0xffffff, 2); light.position.set(5, 5, 5); scene.add(light);
+    const rim = new THREE.DirectionalLight(0x00ffff, 1.5); rim.position.set(-5, 5, -5); scene.add(rim);
+
+    const geometry = new THREE.SphereGeometry(CONFIG.playerRadius, 64, 64);
+    const material = new THREE.MeshPhysicalMaterial({ 
+        color: 0x1e88e5, metalness: 0.8, roughness: 0.2, transmission: 0.6,
+        thickness: 0.5, emissive: 0x1e88e5, emissiveIntensity: 1
+    });
+    sphere = new THREE.Mesh(geometry, material); scene.add(sphere);
+
+    const shieldGeometry = new THREE.SphereGeometry(CONFIG.playerRadius + 0.3, 32, 32);
+    const shieldMaterial = new THREE.MeshBasicMaterial({ color: 0x00ff88, transparent: true, opacity: 0, wireframe: true });
+    shieldMesh = new THREE.Mesh(shieldGeometry, shieldMaterial); sphere.add(shieldMesh); 
+
+    trailObject = new THREE.Mesh(
+        new THREE.TorusGeometry(1.4, 0.04, 16, 100),
+        new THREE.MeshPhysicalMaterial({ color: 0x00ffff, transparent: true, opacity: 0, emissive: 0x00ffff, emissiveIntensity: 2 })
+    );
+    scene.add(trailObject);
+
+    initIA(); animate();
+}
+
+window.onload = () => { hud.addLog("SISTEMA DEV_LOG_IX EN LÍNEA", "success"); initGame(); };
+
+const ui = {
+    updateLives: (num) => {
+        const display = document.getElementById('lives-display');
+        let blocks = "";
+        for(let i=0; i<CONFIG.livesMax; i++) blocks += (i < num) ? "■ " : "□ ";
+        display.innerText = `INTEGRIDAD: [ ${blocks}]`;
+        if (num === 1) display.classList.add('text-danger-glow'); else display.classList.remove('text-danger-glow');
+    },
+    updateProgress: (score, hasShield) => {
+        const bar = document.getElementById('power-bar'); const text = document.getElementById('shield-text');
+        if (hasShield) {
+            bar.style.width = '100%'; bar.style.background = 'var(--success)'; bar.style.boxShadow = '0 0 15px var(--success)';
+            text.innerText = "ESCUDO ACTIVO (5s)"; text.style.color = 'var(--success)';
+        } else {
+            const percentage = (score % CONFIG.pointsForShield) / (CONFIG.pointsForShield) * 100;
+            bar.style.width = `${percentage}%`; bar.style.background = 'var(--primary)'; bar.style.boxShadow = '0 0 10px var(--primary)';
+            text.innerText = "CARGANDO ESCUDO..."; text.style.color = 'var(--primary)';
+        }
+    }
+};
+
+function spawnAsteroid() {
+    if (gameState.isGameOver || !handActive) return;
+    const astGeom = new THREE.DodecahedronGeometry(CONFIG.asteroidRadius, 1);
+    const astMat = new THREE.MeshStandardMaterial({ color: 0xff3333, roughness: 0.9, metalness: 0.2, emissive: 0x440000 });
+    const ast = new THREE.Mesh(astGeom, astMat);
+    ast.position.set((Math.random() - 0.5) * 18, 10, 0);
+    ast.userData = { speed: Math.random() * 0.05 + 0.08 + (gameState.score * 0.00005), rotX: (Math.random() - 0.5) * 0.1, rotY: (Math.random() - 0.5) * 0.1 };
+    scene.add(ast); asteroids.push(ast);
+}
+
+function activateShield() {
+    gameState.hasShield = true; shieldMesh.material.opacity = 0.6;
+    bloom.strength = 3; setTimeout(() => bloom.strength = 1.5, 500);
+    ui.updateProgress(gameState.score, true); hud.addLog("Campo cinético desplegado.", "success");
+    if (gameState.shieldTimeoutId) clearTimeout(gameState.shieldTimeoutId);
+    gameState.shieldTimeoutId = setTimeout(deactivateShield, CONFIG.shieldDuration);
+}
+
+function deactivateShield() {
+    gameState.hasShield = false; shieldMesh.material.opacity = 0;
+    ui.updateProgress(gameState.score, false); hud.addLog("Escudo agotado.", "info");
+    sphere.material.emissive.setHex(0x00ffff); setTimeout(() => sphere.material.emissive.setHex(0x1e88e5), 200);
+}
+
+function takeDamage() {
+    gameState.lives--; ui.updateLives(gameState.lives);
+    hud.addLog("¡IMPACTO! Integridad comprometida.", "danger");
+    document.body.classList.add('glitch-active'); setTimeout(() => document.body.classList.remove('glitch-active'), 300);
+    
+    if (gameState.lives <= 0) endGame();
+    else {
+        gameState.isInvulnerable = true; bloom.strength = 4; sphere.material.emissive.setHex(0xff0000);
+        let flash = setInterval(() => sphere.visible = !sphere.visible, 150);
+        setTimeout(() => { clearInterval(flash); sphere.visible = true; gameState.isInvulnerable = false; bloom.strength = 1.5; sphere.material.emissive.setHex(0x1e88e5); }, CONFIG.invulnerabilityTime);
+    }
+}
+
+function endGame() {
+    gameState.isGameOver = true;
+    hud.addLog("FALLO CRÍTICO. ESPERANDO REINICIO.", "danger");
+    document.getElementById('final-score').innerText = gameState.score;
+    document.getElementById('critical-failure').style.display = 'flex';
+    document.getElementById('status-ai').innerText = "SISTEMA CAÍDO";
+    document.getElementById('status-ai').style.color = 'var(--danger)';
+    clearInterval(gameState.spawnIntervalId);
+}
+
+function restartGame() {
+    if (gameState.shieldTimeoutId) clearTimeout(gameState.shieldTimeoutId);
+    gameState = { score: 0, lives: CONFIG.livesMax, hasShield: false, isInvulnerable: false, isGameOver: false, shieldsEarned: 0, shieldTimeoutId: null, spawnIntervalId: null };
+    
+    document.getElementById('score-display').innerText = 0; ui.updateLives(CONFIG.livesMax); ui.updateProgress(0, false);
+    shieldMesh.material.opacity = 0;
+    document.getElementById('critical-failure').style.display = 'none';
+    document.getElementById('status-ai').style.color = 'var(--success)';
+    
+    asteroids.forEach(ast => scene.remove(ast)); asteroids.length = 0;
+    sphere.position.set(0,0,0); sphere.material.emissive.setHex(0x1e88e5);
+    hud.addLog("Reinicio de casco exitoso.", "success");
+    
+    gameState.spawnIntervalId = setInterval(spawnAsteroid, CONFIG.asteroidSpawnRate);
+}
+
+// --- MEDIAPIPE E IA (CON CURSOR DE INTERACCIÓN) ---
+let targetPos = { x: 0, y: 0 }, targetScale = 1, handActive = false;
+let lastClickTime = 0;
+const lerp = (start, end, t) => start + (end - start) * t;
+
+async function initIA() {
+    const hands = new Hands({ locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}` });
+    hands.setOptions({ maxNumHands: 1, modelComplexity: 1, minDetectionConfidence: 0.6, minTrackingConfidence: 0.6 });
+
+    hands.onResults((results) => {
+        const statusText = document.getElementById('status-ai');
+        const cursor = document.getElementById('hand-cursor');
+        const restartBtn = document.getElementById('restart-btn');
+
+        if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+            if (!handActive) { handActive = true; statusText.innerText = "PILOTO SINCRONIZADO"; }
+            const lm = results.multiHandLandmarks[0];
+            
+            // Lógica de Movimiento del Jugador
+            targetPos.x = (lm[9].x - 0.5) * -18;
+            targetPos.y = (lm[9].y - 0.5) * -12;
+            const dist = Math.hypot(lm[4].x - lm[8].x, lm[4].y - lm[8].y);
+            targetScale = THREE.MathUtils.mapLinear(dist, 0.05, 0.4, 0.4, 1.8);
+
+            // --- NUEVO: LÓGICA DEL PUNTERO EN PANTALLA DE MUERTE ---
+            if (gameState.isGameOver) {
+                cursor.style.display = 'flex';
+                
+                // Mapear posición del dedo índice a la pantalla HTML (invertido por espejo)
+                const indexX = (1 - lm[8].x) * window.innerWidth;
+                const indexY = lm[8].y * window.innerHeight;
+                
+                cursor.style.left = `${indexX}px`;
+                cursor.style.top = `${indexY}px`;
+
+                // Detectar Pellizco (Pinch) para hacer clic
+                if (dist < 0.05) {
+                    cursor.classList.add('pinching');
+                    
+                    const now = Date.now();
+                    // Debounce: solo permite 1 clic por segundo para evitar spam
+                    if (now - lastClickTime > 1000) {
+                        // Esconder cursor temporalmente para ver qué hay debajo
+                        cursor.style.display = 'none';
+                        const elementBelow = document.elementFromPoint(indexX, indexY);
+                        cursor.style.display = 'flex';
+
+                        if (elementBelow && elementBelow.id === 'restart-btn') {
+                            elementBelow.click();
+                            lastClickTime = now;
+                        }
+                    }
+                } else {
+                    cursor.classList.remove('pinching');
+                    
+                    // Efecto visual de hover en el botón si pasamos por encima
+                    cursor.style.display = 'none';
+                    const hoverElement = document.elementFromPoint(indexX, indexY);
+                    cursor.style.display = 'flex';
+                    
+                    if (hoverElement && hoverElement.id === 'restart-btn') restartBtn.classList.add('active-hover');
+                    else restartBtn.classList.remove('active-hover');
+                }
+            } else {
+                cursor.style.display = 'none'; // Ocultar si estamos jugando
+            }
+
+        } else {
+            if (handActive) { handActive = false; statusText.innerText = "BUSCANDO SEÑAL..."; }
+            cursor.style.display = 'none';
+        }
+    });
+
+    const cameraMP = new Camera(videoElement, { onFrame: async () => { await hands.send({image: videoElement}); }, width: 640, height: 480 });
+    cameraMP.start().then(() => { gameState.spawnIntervalId = setInterval(spawnAsteroid, CONFIG.asteroidSpawnRate); });
+}
+
+// --- GAME LOOP ---
+function animate() {
+    requestAnimationFrame(animate);
+    if (gameState.isGameOver || !scene) return; 
+
+    const oldX = sphere.position.x; const oldY = sphere.position.y;
+
+    if (handActive) {
+        sphere.position.x = lerp(sphere.position.x, targetPos.x, 0.18);
+        sphere.position.y = lerp(sphere.position.y, targetPos.y, 0.18);
+        sphere.scale.setScalar(lerp(sphere.scale.x, targetScale, 0.12));
+        const hue = THREE.MathUtils.mapLinear(targetScale, 0.4, 1.8, 190, 280);
+        sphere.material.emissive.setHSL(hue/360, 1, 0.5); sphere.material.color.setHSL(hue/360, 1, 0.5);
+        if(gameState.hasShield) { shieldMesh.rotation.y += 0.02; shieldMesh.rotation.x += 0.01; }
+    } else {
+        sphere.position.x *= 0.96; sphere.position.y *= 0.96; sphere.scale.setScalar(lerp(sphere.scale.x, 1, 0.05));
+    }
+
+    trailObject.position.x = lerp(trailObject.position.x, oldX, 0.3); trailObject.position.y = lerp(trailObject.position.y, oldY, 0.3);
+    trailObject.rotation.z += 0.04; trailObject.scale.copy(sphere.scale);
+    const speed = Math.hypot(sphere.position.x - oldX, sphere.position.y - oldY);
+    trailObject.material.opacity = lerp(trailObject.material.opacity, Math.min(speed * 3, 0.8), 0.2); trailObject.material.emissive.copy(sphere.material.emissive);
+
+    const currentHitbox = CONFIG.playerRadius * sphere.scale.x;
+
+    for (let i = asteroids.length - 1; i >= 0; i--) {
+        const ast = asteroids[i];
+        ast.position.y -= ast.userData.speed; ast.rotation.x += ast.userData.rotX; ast.rotation.y += ast.userData.rotY;
+
+        const distance = sphere.position.distanceTo(ast.position);
+        if (distance < (currentHitbox + CONFIG.asteroidRadius) && !gameState.isGameOver && !gameState.isInvulnerable) {
+            scene.remove(ast); asteroids.splice(i, 1);
+            if (gameState.hasShield) {
+                shieldMesh.material.opacity = 1; setTimeout(() => { if(gameState.hasShield) shieldMesh.material.opacity = 0.6; }, 100);
+                hud.addLog("Objeto destruido por escudo.");
+            } else takeDamage();
+            continue;
+        }
+
+        if (ast.position.y < -10) {
+            scene.remove(ast); asteroids.splice(i, 1);
+            if (!gameState.isGameOver && handActive) {
+                gameState.score += CONFIG.pointsPerAsteroid; document.getElementById('score-display').innerText = gameState.score;
+                const earned = Math.floor(gameState.score / CONFIG.pointsForShield);
+                if (earned > gameState.shieldsEarned) { gameState.shieldsEarned = earned; activateShield(); }
+                ui.updateProgress(gameState.score, gameState.hasShield);
+            }
+        }
+    }
+    composer.render();
+}
+
+window.addEventListener('resize', () => {
+    if(!camera) return; camera.aspect = window.innerWidth / window.innerHeight; camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth, window.innerHeight); composer.setSize(window.innerWidth, window.innerHeight);
+});
+</script>
+</body>
+</html>
